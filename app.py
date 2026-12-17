@@ -12,7 +12,7 @@ from utils.ui_styles import inject_custom_css
 
 
 st.set_page_config(
-    page_title="Retail Demand & Stock",
+    page_title="StockSense",
     page_icon=":material/analytics:",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -38,8 +38,8 @@ def _render_sidebar_branding_and_data_controls() -> bool:
         st.markdown(
             """
             <div class="sidebar-brand">
-                <div class="sidebar-brand-title">Retail Demand & Stock</div>
-                <div class="sidebar-brand-sub">Analytics, Testing & ML Forecasting</div>
+                <div class="sidebar-brand-title">StockSense</div>
+                <div class="sidebar-brand-sub">Retail Analytics, Testing & ML Forecasting</div>
             </div>
             """,
             unsafe_allow_html=True,

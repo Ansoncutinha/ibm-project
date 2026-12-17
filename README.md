@@ -1,4 +1,4 @@
-# Retail Product Demand & Stock Prediction
+# StockSense — Retail Demand & Stock Prediction
 
 A clean, three-page Python and Streamlit business analytics, statistical testing, machine learning demand forecasting, and stock replenishment application built around retail store-product sales data.
 

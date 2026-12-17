@@ -28,16 +28,18 @@ from utils.ui_styles import (
 )
 
 
-def _highlight_stock_plan_row(row: pd.Series) -> list[str]:
-    """Color-code stock status rows in the replenishment table."""
-    status = str(row.get("Stock Status", ""))
-    if status == "Replenishment Required":
-        return ["background-color: #FEF2F2; color: #991B1B; font-weight: 500;"] * len(row)
-    if status == "Low Stock":
-        return ["background-color: #FFFBEB; color: #92400E; font-weight: 500;"] * len(row)
-    if status == "Sufficient Stock":
-        return ["background-color: #ECFDF5; color: #065F46;"] * len(row)
-    return [""] * len(row)
+def _toggle_stock_order_row(store_id: str, product_id: str) -> None:
+    """Toggle selected (Store_ID, Product_ID) row from the Stock Order table."""
+    pair = (store_id, product_id)
+    if st.session_state.get("sp_selected_pair") == pair:
+        st.session_state["sp_selected_pair"] = None
+    else:
+        st.session_state["sp_selected_pair"] = pair
+
+
+def _reset_stock_order_chart() -> None:
+    """Clear Stock Order table selection and refresh comparison chart."""
+    st.session_state["sp_selected_pair"] = None
 
 
 def main() -> None:
@@ -456,7 +458,7 @@ def main() -> None:
         )
 
         plan_table = stock_plan["table"]
-        f_col1, _ = st.columns([1.2, 3.0])
+        f_col1, f_spacer, f_reset = st.columns([1.4, 2.6, 1.0])
         with f_col1:
             plan_store_filter = st.selectbox(
                 "Filter Table by Store",
@@ -469,24 +471,127 @@ def main() -> None:
             else plan_table[plan_table["Store_ID"] == plan_store_filter].copy()
         )
 
-        styled_plan = (
-            display_plan_df.style.apply(_highlight_stock_plan_row, axis=1)
-            .format(
-                {
-                    "Stock_On_Hand": "{:,.0f}",
-                    "Predicted Demand": "{:,.0f}",
-                    "Recommended Stock": "{:,.0f}",
-                    "Suggested Replenishment": "{:,.0f}",
-                }
+        selected_pair = st.session_state.get("sp_selected_pair")
+        selected_plan_row = None
+        if selected_pair is not None and not display_plan_df.empty:
+            matched = display_plan_df[
+                (display_plan_df["Store_ID"] == selected_pair[0])
+                & (display_plan_df["Product_ID"] == selected_pair[1])
+            ]
+            if not matched.empty:
+                selected_plan_row = matched.iloc[0]
+            else:
+                st.session_state["sp_selected_pair"] = None
+                selected_pair = None
+
+        with f_reset:
+            st.markdown("<div style='height: 1.7rem;'></div>", unsafe_allow_html=True)
+            st.button(
+                "Reset Chart",
+                key="sp_reset_chart_btn",
+                on_click=_reset_stock_order_chart,
+                width="stretch",
+                disabled=(selected_plan_row is None),
             )
+
+        st.caption(
+            "Click any row button below to inspect its Stock vs Forecast breakdown and highlight it on the comparison chart."
         )
-        st.dataframe(styled_plan, width="stretch", hide_index=True)
+        with st.container(border=True, height=400, key="row_tbl_sp_stock"):
+            st.markdown(
+                "**Product_ID · Product_Name (Store_ID) — Stock | Predicted | Recommended | Order Qty | Status**"
+            )
+            for _, row in display_plan_df.iterrows():
+                pid = str(row["Product_ID"])
+                pname = str(row["Product_Name"])
+                sid = str(row["Store_ID"])
+                soh = int(row["Stock_On_Hand"])
+                pred_d = int(row["Predicted Demand"])
+                rec_s = int(row["Recommended Stock"])
+                sug_r = int(row["Suggested Replenishment"])
+                status = str(row["Stock Status"])
+                badge = (
+                    "🔴 Replenishment Required"
+                    if status == "Replenishment Required"
+                    else ("🟡 Low Stock" if status == "Low Stock" else "🟢 Sufficient Stock")
+                )
+                is_sel = selected_pair == (sid, pid)
+                label = (
+                    f"{pid} · {pname} ({sid})  —  "
+                    f"Stock: {soh:,} | Pred: {pred_d:,} | Rec: {rec_s:,} | Order: +{sug_r:,} | {badge}"
+                )
+                st.button(
+                    label,
+                    key=f"sp_row_btn_{sid}_{pid}",
+                    type="primary" if is_sel else "secondary",
+                    width="stretch",
+                    on_click=_toggle_stock_order_row,
+                    args=(sid, pid),
+                )
+
+        if selected_plan_row is not None:
+            sel_prod_name = str(selected_plan_row["Product_Name"])
+            sel_store_id = str(selected_plan_row["Store_ID"])
+            st.markdown(
+                f'<div class="section-title">Selected Item Breakdown — {sel_prod_name} ({sel_store_id})</div>',
+                unsafe_allow_html=True,
+            )
+            item_metrics = ["Stock_On_Hand", "Predicted Demand", "Recommended Stock", "Suggested Replenishment"]
+            item_vals = [float(selected_plan_row[m]) for m in item_metrics]
+            item_colors = [TEAL, ROYAL_BLUE, AMBER, ORANGE]
+            fig_item = go.Figure(
+                go.Bar(
+                    x=item_vals,
+                    y=item_metrics,
+                    orientation="h",
+                    marker_color=item_colors,
+                    text=[f"{v:,.0f}" for v in item_vals],
+                    textposition="outside",
+                    hovertemplate="%{y}: %{x:,.0f} units<extra></extra>",
+                )
+            )
+            fig_item.update_layout(
+                title=f"Inventory vs Forecast Demand — {sel_prod_name} (Store {sel_store_id} | {selected_plan_row['Stock Status']})",
+                xaxis_title="Units",
+                yaxis_title="",
+            )
+            st.plotly_chart(apply_plotly_theme(fig_item, height=280), width="stretch")
 
         st.markdown(
             '<div class="section-title">Stock vs Predicted Demand (Top 10 Products)</div>',
             unsafe_allow_html=True,
         )
-        top10_comp = stock_plan["top10_comparison"].sort_values("Predicted Demand", ascending=True)
+        top10_comp = stock_plan["top10_comparison"].sort_values("Predicted Demand", ascending=True).copy()
+        selected_comp_prod = str(selected_plan_row["Product_Name"]) if selected_plan_row is not None else None
+        if selected_comp_prod is not None and selected_comp_prod not in set(top10_comp["Product_Name"]):
+            # Aggregate selected product across all stores so it appears cleanly in the comparison chart
+            sel_agg = plan_table[plan_table["Product_Name"] == selected_comp_prod]
+            if not sel_agg.empty:
+                extra_row = pd.DataFrame(
+                    [
+                        {
+                            "Product_ID": sel_agg["Product_ID"].iloc[0],
+                            "Product_Name": selected_comp_prod,
+                            "Stock_On_Hand": int(sel_agg["Stock_On_Hand"].sum()),
+                            "Predicted Demand": int(sel_agg["Predicted Demand"].sum()),
+                            "Recommended_Stock": int(sel_agg["Recommended Stock"].sum()),
+                            "Suggested_Replenishment": int(sel_agg["Suggested Replenishment"].sum()),
+                        }
+                    ]
+                )
+                top10_comp = pd.concat([extra_row, top10_comp], ignore_index=True)
+
+        soh_colors = (
+            [TEAL if str(p) == selected_comp_prod else "#99F6E4" for p in top10_comp["Product_Name"]]
+            if selected_comp_prod is not None
+            else TEAL
+        )
+        pred_colors = (
+            [ORANGE if str(p) == selected_comp_prod else "#93C5FD" for p in top10_comp["Product_Name"]]
+            if selected_comp_prod is not None
+            else ROYAL_BLUE
+        )
+
         fig_comp = go.Figure()
         fig_comp.add_trace(
             go.Bar(
@@ -494,7 +599,7 @@ def main() -> None:
                 x=top10_comp["Stock_On_Hand"],
                 name="Stock_On_Hand",
                 orientation="h",
-                marker_color=TEAL,
+                marker_color=soh_colors,
                 hovertemplate="Product: %{y}<br>Stock On Hand: %{x:,.0f}<extra></extra>",
             )
         )
@@ -504,13 +609,18 @@ def main() -> None:
                 x=top10_comp["Predicted Demand"],
                 name=f"Predicted Demand ({planning_horizon}d)",
                 orientation="h",
-                marker_color=ROYAL_BLUE,
+                marker_color=pred_colors,
                 hovertemplate="Product: %{y}<br>Predicted Demand: %{x:,.0f}<extra></extra>",
             )
         )
+        comp_title = (
+            f"Stock_On_Hand vs Predicted {planning_horizon}-Day Demand (Highlighted: {selected_comp_prod})"
+            if selected_comp_prod is not None
+            else f"Stock_On_Hand vs Predicted {planning_horizon}-Day Demand (Top 10 Products)"
+        )
         fig_comp.update_layout(
             barmode="group",
-            title=f"Stock_On_Hand vs Predicted {planning_horizon}-Day Demand (Top 10 Products)",
+            title=comp_title,
             xaxis_title="Units",
             yaxis_title="Product_Name",
         )

@@ -31,12 +31,20 @@ from utils.ui_styles import (
 )
 
 
-def _highlight_stock_status(row: pd.Series) -> list[str]:
-    """Highlight low-stock rows cleanly in the Overview stock table."""
-    action = str(row.get("Suggested Action", ""))
-    if "Restock" in action:
-        return ["background-color: #FEF2F2; color: #991B1B; font-weight: 500;"] * len(row)
-    return [""] * len(row)
+def _select_overview_product(product_name: str, category: str) -> None:
+    """Toggle selected product row from the Stock Overview interactive table."""
+    if st.session_state.get("ov_selected_product") == product_name:
+        st.session_state["ov_selected_product"] = None
+        st.session_state["ov_selected_category"] = None
+    else:
+        st.session_state["ov_selected_product"] = product_name
+        st.session_state["ov_selected_category"] = category
+
+
+def _reset_overview_chart_selection() -> None:
+    """Clear selected Stock Overview row and refresh overview charts."""
+    st.session_state["ov_selected_product"] = None
+    st.session_state["ov_selected_category"] = None
 
 
 def main() -> None:
@@ -161,12 +169,58 @@ def main() -> None:
             accent_color=AMBER,
         )
 
-    # C. Charts
-    st.markdown('<div class="section-title">Sales & Demand Trends</div>', unsafe_allow_html=True)
+    # C. Charts (precompute Stock Overview so clickable row buttons drive the charts above)
+    stock_info = compute_stock_overview(filtered_df, recent_days=14, cover_days_threshold=2.5)
+    stock_table = stock_info["table"]
 
-    daily_df = compute_daily_trends(filtered_df)
+    selected_product = st.session_state.get("ov_selected_product")
+    selected_category = st.session_state.get("ov_selected_category")
+    if selected_product and not stock_table.empty:
+        valid_prods = set(stock_table["Product_Name"].astype(str))
+        if selected_product not in valid_prods:
+            selected_product = None
+            selected_category = None
+            st.session_state["ov_selected_product"] = None
+            st.session_state["ov_selected_category"] = None
+
+    title_col, reset_col = st.columns([5.0, 1.0])
+    with title_col:
+        st.markdown('<div class="section-title">Sales & Demand Trends</div>', unsafe_allow_html=True)
+    with reset_col:
+        st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+        st.button(
+            "Reset Chart",
+            key="ov_reset_chart_btn",
+            on_click=_reset_overview_chart_selection,
+            width="stretch",
+            disabled=(selected_product is None),
+        )
+
+    if selected_product is not None:
+        st.info(
+            f"**Selected Product:** Showing daily trends and highlights for **{selected_product}** "
+            f"({selected_category}). Click the same row again or click **Reset Chart** to view all products."
+        )
+
+    trend_source_df = (
+        filtered_df[filtered_df["Product_Name"] == selected_product]
+        if selected_product is not None
+        else filtered_df
+    )
+    daily_df = compute_daily_trends(trend_source_df)
     cat_df = compute_category_revenue(filtered_df)
     top_prod_df = compute_top_products(filtered_df, top_n=10)
+
+    rev_title = (
+        f"Daily Sales Revenue Trend — {selected_product}"
+        if selected_product is not None
+        else "Daily Sales Revenue Trend"
+    )
+    units_title = (
+        f"Daily Units Sold Trend — {selected_product}"
+        if selected_product is not None
+        else "Daily Units Sold Trend"
+    )
 
     c_row1_col1, c_row1_col2 = st.columns(2)
     with c_row1_col1:
@@ -174,9 +228,9 @@ def main() -> None:
             daily_df,
             x="Date",
             y="Revenue",
-            title="Daily Sales Revenue Trend",
+            title=rev_title,
             markers=True,
-            color_discrete_sequence=[ROYAL_BLUE],
+            color_discrete_sequence=[ORANGE if selected_product else ROYAL_BLUE],
         )
         fig_rev.update_traces(
             hovertemplate="Date: %{x|%d %b %Y}<br>Revenue: $%{y:,.2f}<extra></extra>"
@@ -189,9 +243,9 @@ def main() -> None:
             daily_df,
             x="Date",
             y="Units_Sold",
-            title="Daily Units Sold Trend",
+            title=units_title,
             markers=True,
-            color_discrete_sequence=[TEAL],
+            color_discrete_sequence=[ORANGE if selected_product else TEAL],
         )
         fig_units.update_traces(
             hovertemplate="Date: %{x|%d %b %Y}<br>Units Sold: %{y:,.0f}<extra></extra>"
@@ -210,6 +264,19 @@ def main() -> None:
             color_discrete_sequence=CATEGORY_COLORS,
             text="Revenue",
         )
+        if selected_category is not None:
+            cat_colors = [
+                ROYAL_BLUE if str(cat) == selected_category else "#CBD5E1"
+                for cat in cat_df["Category"]
+            ]
+            fig_cat = px.bar(
+                cat_df,
+                x="Category",
+                y="Revenue",
+                title=f"Revenue by Product Category (Highlighted: {selected_category})",
+                text="Revenue",
+            )
+            fig_cat.update_traces(marker_color=cat_colors)
         fig_cat.update_traces(
             texttemplate="$%{text:,.0f}",
             textposition="outside",
@@ -229,10 +296,20 @@ def main() -> None:
             x="Units_Sold",
             y="Product_Name",
             orientation="h",
-            title="Top 10 Selling Products",
+            title=(
+                f"Top 10 Selling Products (Selected: {selected_product})"
+                if selected_product is not None
+                else "Top 10 Selling Products"
+            ),
             color_discrete_sequence=[ROYAL_BLUE],
             text="Units_Sold",
         )
+        if selected_product is not None:
+            bar_colors = [
+                ORANGE if str(p) == selected_product else "#93C5FD"
+                for p in top_plot_df["Product_Name"]
+            ]
+            fig_top.update_traces(marker_color=bar_colors)
         fig_top.update_traces(
             texttemplate="%{text:,.0f}",
             textposition="outside",
@@ -246,7 +323,6 @@ def main() -> None:
 
     # D. Stock Overview
     st.markdown('<div class="section-title">Stock Overview</div>', unsafe_allow_html=True)
-    stock_info = compute_stock_overview(filtered_df, recent_days=14, cover_days_threshold=2.5)
     snapshot_str = (
         stock_info["snapshot_date"].strftime("%d %b %Y")
         if stock_info["snapshot_date"] is not None
@@ -277,27 +353,35 @@ def main() -> None:
             f"This reflects the latest historical record in the dataset, not live warehouse inventory."
         )
 
-    stock_table = stock_info["table"]
     if not stock_table.empty:
-        display_cols = [
-            "Product_ID",
-            "Product_Name",
-            "Category",
-            "Stock_On_Hand",
-            "Recent Average Demand",
-            "Suggested Action",
-        ]
-        display_table = stock_table[display_cols].copy()
-        styled_table = (
-            display_table.style.apply(_highlight_stock_status, axis=1)
-            .format(
-                {
-                    "Stock_On_Hand": "{:,.0f}",
-                    "Recent Average Demand": "{:,.2f}",
-                }
-            )
+        st.caption(
+            "Click any product row below to filter the trend charts and highlight it above (no side checkboxes needed)."
         )
-        st.dataframe(styled_table, width="stretch", hide_index=True)
+        with st.container(border=True, height=420, key="row_tbl_ov_stock"):
+            st.markdown(
+                "**Product_ID · Product_Name (Category) — Stock On Hand | Recent Avg Demand | Status**"
+            )
+            for _, row in stock_table.iterrows():
+                pid = str(row["Product_ID"])
+                pname = str(row["Product_Name"])
+                cat = str(row["Category"])
+                soh = int(row["Stock_On_Hand"])
+                avg_d = float(row["Recent Average Demand"])
+                action = str(row["Suggested Action"])
+                badge = "🔴 Low Stock" if "Restock" in action else "🟢 Adequate Cover"
+                is_sel = selected_product == pname
+                label = (
+                    f"{pid} · {pname} ({cat})  —  "
+                    f"Stock: {soh:,}  |  Avg Demand: {avg_d:.2f}/day  |  {badge}"
+                )
+                st.button(
+                    label,
+                    key=f"ov_row_btn_{pid}",
+                    type="primary" if is_sel else "secondary",
+                    width="stretch",
+                    on_click=_select_overview_product,
+                    args=(pname, cat),
+                )
 
     # E. Business Insights
     st.markdown('<div class="section-title">Key Business Insights</div>', unsafe_allow_html=True)

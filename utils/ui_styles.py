@@ -276,6 +276,36 @@ def inject_custom_css() -> None:
             background-color: #1D4ED8;
             border-color: #1D4ED8;
         }
+
+        /* Interactive table row buttons (no side checkboxes) */
+        [class*="st-key-row_tbl_"] [data-testid="stVerticalBlock"] {
+            gap: 0.25rem !important;
+        }
+        [class*="st-key-row_tbl_"] .stButton > button {
+            justify-content: flex-start !important;
+            text-align: left !important;
+            border-radius: 6px !important;
+            padding: 0.42rem 0.75rem !important;
+            font-size: 0.87rem !important;
+            border: 1px solid #E2E8F0 !important;
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+            box-shadow: none !important;
+            transition: background-color 0.12s ease, border-color 0.12s ease;
+        }
+        [class*="st-key-row_tbl_"] .stButton > button:hover {
+            background-color: #EFF6FF !important;
+            border-color: #93C5FD !important;
+            color: #1E3A8A !important;
+        }
+        [class*="st-key-row_tbl_"] .stButton > button[kind="primary"] {
+            background-color: #2563EB !important;
+            border-color: #2563EB !important;
+            color: #FFFFFF !important;
+        }
+        [class*="st-key-row_tbl_"] .stButton > button[kind="primary"] p {
+            color: #FFFFFF !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -376,3 +406,19 @@ def apply_plotly_theme(fig: go.Figure, height: int = 380) -> go.Figure:
         title_font=dict(size=12, color="#1E293B"),
     )
     return fig
+
+
+def get_selected_rows(state_key: str) -> list[int]:
+    """Return selected row indices from a Streamlit interactive dataframe widget."""
+    state = st.session_state.get(state_key)
+    if state is None:
+        return []
+    selection = getattr(state, "selection", None)
+    if selection is None and isinstance(state, dict):
+        selection = state.get("selection")
+    if selection is None:
+        return []
+    rows = getattr(selection, "rows", None)
+    if rows is None and isinstance(selection, dict):
+        rows = selection.get("rows", [])
+    return list(rows) if rows else []

@@ -40,6 +40,50 @@ from utils.ui_styles import (
 )
 
 
+def _toggle_dist_stat(metric: str, stat_name: str) -> None:
+    """Select or toggle a descriptive statistic row to mark on the distribution chart."""
+    cur_m = st.session_state.get("si_dist_metric")
+    cur_s = st.session_state.get("si_dist_stat")
+    if cur_m == metric and cur_s == stat_name:
+        st.session_state["si_dist_metric"] = "Revenue"
+        st.session_state["si_dist_stat"] = None
+    else:
+        st.session_state["si_dist_metric"] = metric
+        st.session_state["si_dist_stat"] = stat_name
+
+
+def _reset_dist_chart() -> None:
+    """Reset distribution chart back to default Revenue Distribution."""
+    st.session_state["si_dist_metric"] = "Revenue"
+    st.session_state["si_dist_stat"] = None
+
+
+def _toggle_promo_group(group_label: str) -> None:
+    """Toggle selected promotion group for the Test 1 box plot."""
+    if st.session_state.get("si_selected_promo_group") == group_label:
+        st.session_state["si_selected_promo_group"] = None
+    else:
+        st.session_state["si_selected_promo_group"] = group_label
+
+
+def _reset_promo_chart() -> None:
+    """Reset Test 1 box plot selection."""
+    st.session_state["si_selected_promo_group"] = None
+
+
+def _toggle_anova_category(cat_name: str) -> None:
+    """Toggle selected product category for the Test 2 ANOVA bar chart."""
+    if st.session_state.get("si_selected_anova_cat") == cat_name:
+        st.session_state["si_selected_anova_cat"] = None
+    else:
+        st.session_state["si_selected_anova_cat"] = cat_name
+
+
+def _reset_anova_chart() -> None:
+    """Reset Test 2 ANOVA bar chart selection."""
+    st.session_state["si_selected_anova_cat"] = None
+
+
 def _render_result_card(
     title: str,
     significant: bool,
@@ -212,6 +256,42 @@ def main() -> None:
         monthly_df = compute_monthly_revenue_trend(filtered_df)
         store_df = compute_store_performance(filtered_df)
 
+        # Precompute Descriptive Statistics so table clicks dynamically update the Distribution chart
+        rev_stats_df = compute_descriptive_statistics(filtered_df, "Revenue")
+        units_stats_df = compute_descriptive_statistics(filtered_df, "Units_Sold")
+
+        rev_stats_df["Formatted"] = rev_stats_df.apply(
+            lambda r: (
+                f"{int(r['Value']):,}"
+                if r["Statistic"] == "Count"
+                else (
+                    f"{r['Value']:,.2f}"
+                    if r["Statistic"] == "Variance"
+                    else f"${r['Value']:,.2f}"
+                )
+            ),
+            axis=1,
+        )
+        units_stats_df["Formatted"] = units_stats_df.apply(
+            lambda r: (
+                f"{int(r['Value']):,}"
+                if r["Statistic"] == "Count"
+                else f"{r['Value']:,.2f}"
+            ),
+            axis=1,
+        )
+
+        # Read active clickable row selection from session_state
+        dist_metric = st.session_state.get("si_dist_metric", "Revenue")
+        active_stat_name = st.session_state.get("si_dist_stat")
+        target_stats_df = units_stats_df if dist_metric == "Units_Sold" else rev_stats_df
+
+        selected_stat_row = None
+        if active_stat_name is not None:
+            matched = target_stats_df[target_stats_df["Statistic"] == active_stat_name]
+            if not matched.empty:
+                selected_stat_row = matched.iloc[0]
+
         c1, c2 = st.columns(2)
         with c1:
             fig_monthly = px.line(
@@ -247,19 +327,101 @@ def main() -> None:
 
         c3, c4 = st.columns(2)
         with c3:
+            is_units_dist = dist_metric == "Units_Sold"
+            x_col = "Units_Sold" if is_units_dist else "Revenue"
+            x_label = "Units Sold" if is_units_dist else "Revenue ($)"
+            hist_color = TEAL if is_units_dist else SKY_BLUE
+            dist_title = (
+                "Units Sold Distribution (Record-Level)"
+                if is_units_dist
+                else "Revenue Distribution (Record-Level)"
+            )
+            if selected_stat_row is not None:
+                dist_title = f"{dist_title} — Highlight: {selected_stat_row['Statistic']}"
+
             fig_hist = px.histogram(
                 filtered_df,
-                x="Revenue",
+                x=x_col,
                 nbins=35,
-                title="Revenue Distribution (Record-Level)",
-                color_discrete_sequence=[SKY_BLUE],
+                title=dist_title,
+                color_discrete_sequence=[hist_color],
             )
             fig_hist.update_traces(
                 marker_line_color="#FFFFFF",
                 marker_line_width=0.8,
-                hovertemplate="Revenue Bin: $%{x:,.2f}<br>Frequency: %{y:,}<extra></extra>",
+                hovertemplate=(
+                    "Units Sold Bin: %{x:,.1f}<br>Frequency: %{y:,}<extra></extra>"
+                    if is_units_dist
+                    else "Revenue Bin: $%{x:,.2f}<br>Frequency: %{y:,}<extra></extra>"
+                ),
             )
-            fig_hist.update_layout(xaxis_title="Revenue ($)", yaxis_title="Frequency (Records)")
+
+            if selected_stat_row is not None:
+                stat_label = str(selected_stat_row["Statistic"])
+                stat_val = float(selected_stat_row["Value"])
+                stat_fmt = str(selected_stat_row["Formatted"])
+                active_table = units_stats_df if is_units_dist else rev_stats_df
+                mean_val = float(
+                    active_table.loc[active_table["Statistic"] == "Mean", "Value"].iloc[0]
+                )
+                sd_val = float(
+                    active_table.loc[
+                        active_table["Statistic"] == "Standard Deviation", "Value"
+                    ].iloc[0]
+                )
+
+                if stat_label in {"Mean", "Median", "Mode", "Minimum", "Maximum"}:
+                    fig_hist.add_vline(
+                        x=stat_val,
+                        line_color=ORANGE,
+                        line_width=3,
+                        line_dash="dash",
+                        annotation_text=f"{stat_label}: {stat_fmt}",
+                        annotation_position="top",
+                        annotation_font=dict(color="#9A3412", size=12),
+                        annotation_bgcolor="#FFEDD5",
+                    )
+                elif stat_label in {"Standard Deviation", "Variance"}:
+                    low_b = max(0.0, mean_val - sd_val)
+                    high_b = mean_val + sd_val
+                    fig_hist.add_vrect(
+                        x0=low_b,
+                        x1=high_b,
+                        fillcolor="rgba(249, 115, 22, 0.18)",
+                        line_width=0,
+                    )
+                    fig_hist.add_vline(
+                        x=mean_val,
+                        line_color=ORANGE,
+                        line_width=2.5,
+                        line_dash="dash",
+                        annotation_text=f"Mean ± 1 SD ({stat_label}: {stat_fmt})",
+                        annotation_position="top",
+                        annotation_font=dict(color="#9A3412", size=12),
+                        annotation_bgcolor="#FFEDD5",
+                    )
+                else:
+                    fig_hist.add_vline(
+                        x=mean_val,
+                        line_color=ORANGE,
+                        line_width=2,
+                        line_dash="dot",
+                    )
+                    fig_hist.add_annotation(
+                        x=0.98,
+                        y=0.95,
+                        xref="paper",
+                        yref="paper",
+                        text=f"{stat_label}: {stat_fmt}",
+                        showarrow=False,
+                        xanchor="right",
+                        font=dict(color="#9A3412", size=12),
+                        bgcolor="#FFEDD5",
+                        bordercolor=ORANGE,
+                        borderwidth=1,
+                    )
+
+            fig_hist.update_layout(xaxis_title=x_label, yaxis_title="Frequency (Records)")
             st.plotly_chart(apply_plotly_theme(fig_hist), width="stretch")
 
         with c4:
@@ -304,46 +466,53 @@ def main() -> None:
             fig_promo.update_yaxes(title_text="Avg Revenue ($)", row=1, col=2)
             st.plotly_chart(apply_plotly_theme(fig_promo), width="stretch")
 
-        st.markdown('<div class="section-title">Descriptive Statistics</div>', unsafe_allow_html=True)
-        rev_stats_df = compute_descriptive_statistics(filtered_df, "Revenue")
-        units_stats_df = compute_descriptive_statistics(filtered_df, "Units_Sold")
-
-        rev_stats_df["Formatted"] = rev_stats_df.apply(
-            lambda r: (
-                f"{int(r['Value']):,}"
-                if r["Statistic"] == "Count"
-                else (
-                    f"{r['Value']:,.2f}"
-                    if r["Statistic"] == "Variance"
-                    else f"${r['Value']:,.2f}"
-                )
-            ),
-            axis=1,
-        )
-        units_stats_df["Formatted"] = units_stats_df.apply(
-            lambda r: (
-                f"{int(r['Value']):,}"
-                if r["Statistic"] == "Count"
-                else f"{r['Value']:,.2f}"
-            ),
-            axis=1,
+        desc_title_col, desc_reset_col = st.columns([5.0, 1.0])
+        with desc_title_col:
+            st.markdown('<div class="section-title">Descriptive Statistics</div>', unsafe_allow_html=True)
+        with desc_reset_col:
+            st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+            st.button(
+                "Reset Chart",
+                key="si_reset_dist_btn",
+                on_click=_reset_dist_chart,
+                width="stretch",
+                disabled=(selected_stat_row is None),
+            )
+        st.caption(
+            "Click any row button in **Revenue Statistics** or **Units Sold Statistics** below to dynamically switch and mark that value on the Distribution chart above."
         )
 
         s_col1, s_col2 = st.columns(2)
         with s_col1:
             st.subheader("Revenue Statistics")
-            st.dataframe(
-                rev_stats_df[["Statistic", "Formatted"]].rename(columns={"Formatted": "Value"}),
-                width="stretch",
-                hide_index=True,
-            )
+            with st.container(border=True, key="row_tbl_si_rev"):
+                for _, row in rev_stats_df.iterrows():
+                    s_name = str(row["Statistic"])
+                    s_fmt = str(row["Formatted"])
+                    is_sel = dist_metric == "Revenue" and active_stat_name == s_name
+                    st.button(
+                        f"**{s_name}**  —  {s_fmt}",
+                        key=f"si_rev_btn_{s_name}",
+                        type="primary" if is_sel else "secondary",
+                        width="stretch",
+                        on_click=_toggle_dist_stat,
+                        args=("Revenue", s_name),
+                    )
         with s_col2:
             st.subheader("Units Sold Statistics")
-            st.dataframe(
-                units_stats_df[["Statistic", "Formatted"]].rename(columns={"Formatted": "Value"}),
-                width="stretch",
-                hide_index=True,
-            )
+            with st.container(border=True, key="row_tbl_si_units"):
+                for _, row in units_stats_df.iterrows():
+                    s_name = str(row["Statistic"])
+                    s_fmt = str(row["Formatted"])
+                    is_sel = dist_metric == "Units_Sold" and active_stat_name == s_name
+                    st.button(
+                        f"**{s_name}**  —  {s_fmt}",
+                        key=f"si_units_btn_{s_name}",
+                        type="primary" if is_sel else "secondary",
+                        width="stretch",
+                        on_click=_toggle_dist_stat,
+                        args=("Units_Sold", s_name),
+                    )
 
         st.markdown('<div class="section-title">Correlation Heatmap</div>', unsafe_allow_html=True)
         corr_matrix = compute_correlation_matrix(filtered_df)
@@ -391,15 +560,28 @@ def main() -> None:
         if not t_res["valid"]:
             st.warning(f"Welch's T-Test could not be run: {t_res['error']}")
         else:
+            selected_promo_group = st.session_state.get("si_selected_promo_group")
             tc1, tc2 = st.columns([1.3, 1.0])
             with tc1:
+                promo_colors = (
+                    {
+                        "Yes": ORANGE if selected_promo_group == "Yes" else "#CBD5E1",
+                        "No": ORANGE if selected_promo_group == "No" else "#CBD5E1",
+                    }
+                    if selected_promo_group is not None
+                    else {"Yes": ROYAL_BLUE, "No": "#64748B"}
+                )
                 fig_box = px.box(
                     filtered_df.dropna(subset=["Units_Sold", "Promotion_Label"]),
                     x="Promotion_Label",
                     y="Units_Sold",
                     color="Promotion_Label",
-                    title="Units Sold Distribution by Promotion Status",
-                    color_discrete_map={"Yes": ROYAL_BLUE, "No": "#64748B"},
+                    title=(
+                        f"Units Sold Distribution (Highlighted: Promotion = {selected_promo_group})"
+                        if selected_promo_group
+                        else "Units Sold Distribution by Promotion Status"
+                    ),
+                    color_discrete_map=promo_colors,
                     category_orders={"Promotion_Label": ["Yes", "No"]},
                 )
                 fig_box.update_layout(
@@ -409,24 +591,34 @@ def main() -> None:
                 )
                 st.plotly_chart(apply_plotly_theme(fig_box, height=350), width="stretch")
             with tc2:
-                st.dataframe(
-                    [
-                        {
-                            "Group": "Promotion = Yes",
-                            "n": f"{t_res['n_yes']:,}",
-                            "Mean": f"{t_res['mean_yes']:.2f}",
-                            "Std Dev": f"{t_res['std_yes']:.2f}",
-                        },
-                        {
-                            "Group": "Promotion = No",
-                            "n": f"{t_res['n_no']:,}",
-                            "Mean": f"{t_res['mean_no']:.2f}",
-                            "Std Dev": f"{t_res['std_no']:.2f}",
-                        },
-                    ],
-                    width="stretch",
-                    hide_index=True,
-                )
+                h_col, r_col = st.columns([3.0, 1.2])
+                with h_col:
+                    st.caption("Click a group button below to highlight it on the box plot:")
+                with r_col:
+                    st.button(
+                        "Reset",
+                        key="si_reset_promo_btn",
+                        on_click=_reset_promo_chart,
+                        width="stretch",
+                        disabled=(selected_promo_group is None),
+                    )
+                with st.container(border=True, key="row_tbl_si_promo"):
+                    st.button(
+                        f"**Promotion = Yes**  —  n: {t_res['n_yes']:,} | Mean: {t_res['mean_yes']:.2f} | SD: {t_res['std_yes']:.2f}",
+                        key="si_promo_yes_btn",
+                        type="primary" if selected_promo_group == "Yes" else "secondary",
+                        width="stretch",
+                        on_click=_toggle_promo_group,
+                        args=("Yes",),
+                    )
+                    st.button(
+                        f"**Promotion = No**  —  n: {t_res['n_no']:,} | Mean: {t_res['mean_no']:.2f} | SD: {t_res['std_no']:.2f}",
+                        key="si_promo_no_btn",
+                        type="primary" if selected_promo_group == "No" else "secondary",
+                        width="stretch",
+                        on_click=_toggle_promo_group,
+                        args=("No",),
+                    )
                 _render_result_card(
                     title=f"Welch's T-Test: {t_res['result_label']}",
                     significant=t_res["significant"],
@@ -448,16 +640,34 @@ def main() -> None:
         else:
             ac1, ac2 = st.columns([1.3, 1.0])
             cat_summary = anova_res["category_summary"]
+            selected_anova_cat = st.session_state.get("si_selected_anova_cat")
+            if selected_anova_cat and selected_anova_cat not in set(cat_summary["Category"].astype(str)):
+                selected_anova_cat = None
+                st.session_state["si_selected_anova_cat"] = None
             with ac1:
-                fig_anova = px.bar(
-                    cat_summary,
-                    x="Category",
-                    y="Mean_Units_Sold",
-                    error_y="CI_95",
-                    color="Category",
-                    color_discrete_sequence=CATEGORY_COLORS,
-                    title="Mean Units Sold by Category (with 95% Confidence Intervals)",
-                )
+                if selected_anova_cat is not None:
+                    anova_colors = [
+                        ORANGE if str(c) == selected_anova_cat else "#CBD5E1"
+                        for c in cat_summary["Category"]
+                    ]
+                    fig_anova = px.bar(
+                        cat_summary,
+                        x="Category",
+                        y="Mean_Units_Sold",
+                        error_y="CI_95",
+                        title=f"Mean Units Sold by Category (Highlighted: {selected_anova_cat})",
+                    )
+                    fig_anova.update_traces(marker_color=anova_colors)
+                else:
+                    fig_anova = px.bar(
+                        cat_summary,
+                        x="Category",
+                        y="Mean_Units_Sold",
+                        error_y="CI_95",
+                        color="Category",
+                        color_discrete_sequence=CATEGORY_COLORS,
+                        title="Mean Units Sold by Category (with 95% Confidence Intervals)",
+                    )
                 fig_anova.update_layout(
                     xaxis_title="Category",
                     yaxis_title="Mean Units Sold",
@@ -465,22 +675,31 @@ def main() -> None:
                 )
                 st.plotly_chart(apply_plotly_theme(fig_anova, height=360), width="stretch")
             with ac2:
-                display_cat = cat_summary.copy()
-                display_cat["Mean_Units_Sold"] = display_cat["Mean_Units_Sold"].map(lambda x: f"{x:.2f}")
-                display_cat["Std_Dev"] = display_cat["Std_Dev"].map(lambda x: f"{x:.2f}")
-                display_cat["CI_95"] = display_cat["CI_95"].map(lambda x: f"±{x:.2f}")
-                st.dataframe(
-                    display_cat.rename(
-                        columns={
-                            "Sample_Size": "n",
-                            "Mean_Units_Sold": "Mean",
-                            "Std_Dev": "Std Dev",
-                            "CI_95": "95% CI",
-                        }
-                    ),
-                    width="stretch",
-                    hide_index=True,
-                )
+                h_col, r_col = st.columns([3.0, 1.2])
+                with h_col:
+                    st.caption("Click a category button below to highlight it on the chart:")
+                with r_col:
+                    st.button(
+                        "Reset",
+                        key="si_reset_anova_btn",
+                        on_click=_reset_anova_chart,
+                        width="stretch",
+                        disabled=(selected_anova_cat is None),
+                    )
+                with st.container(border=True, key="row_tbl_si_anova"):
+                    for _, row in cat_summary.iterrows():
+                        cname = str(row["Category"])
+                        n_val = int(row["Sample_Size"])
+                        mean_v = float(row["Mean_Units_Sold"])
+                        ci_v = float(row["CI_95"])
+                        st.button(
+                            f"**{cname}**  —  n: {n_val:,} | Mean: {mean_v:.2f} | 95% CI: ±{ci_v:.2f}",
+                            key=f"si_anova_btn_{cname}",
+                            type="primary" if selected_anova_cat == cname else "secondary",
+                            width="stretch",
+                            on_click=_toggle_anova_category,
+                            args=(cname,),
+                        )
                 _render_result_card(
                     title=f"One-Way ANOVA: {anova_res['result_label']}",
                     significant=anova_res["significant"],
