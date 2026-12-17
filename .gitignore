@@ -1,0 +1,15 @@
+# Python caches & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments & secrets
+.venv/
+venv/
+ENV/
+.env
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
