@@ -8,6 +8,7 @@ import streamlit as st
 
 from utils.data_loader import get_active_dataset
 from utils.prediction import (
+    compute_forecast_accuracy_pct,
     forecast_all_store_products,
     generate_product_store_forecast,
     get_or_train_model,
@@ -22,6 +23,7 @@ from utils.ui_styles import (
     SKY_BLUE,
     TEAL,
     apply_plotly_theme,
+    render_accuracy_highlight,
     render_insight_card,
     render_kpi_card,
     render_page_header,
@@ -267,6 +269,44 @@ def main() -> None:
         baseline_metrics = model_bundle["baseline_metrics"]
         test_results_df = model_bundle["test_results_df"]
 
+        forecast_acc_pct = float(
+            metrics.get(
+                "forecast_accuracy_pct",
+                compute_forecast_accuracy_pct(
+                    test_results_df["Actual_Units_Sold"],
+                    test_results_df["Predicted_Units_Sold"],
+                ),
+            )
+        )
+        baseline_acc_pct = float(
+            baseline_metrics.get(
+                "forecast_accuracy_pct",
+                compute_forecast_accuracy_pct(
+                    test_results_df["Actual_Units_Sold"],
+                    test_results_df["Baseline_Predicted"],
+                ),
+            )
+        )
+        mae_gain_pct = (
+            ((baseline_metrics["mae"] - metrics["mae"]) / baseline_metrics["mae"]) * 100.0
+            if baseline_metrics["mae"] > 0
+            else 0.0
+        )
+        rmse_gain_pct = (
+            ((baseline_metrics["rmse"] - metrics["rmse"]) / baseline_metrics["rmse"]) * 100.0
+            if baseline_metrics["rmse"] > 0
+            else 0.0
+        )
+        acc_gain_pts = forecast_acc_pct - baseline_acc_pct
+
+        render_accuracy_highlight(
+            forecast_accuracy_pct=forecast_acc_pct,
+            r2_score_val=metrics["r2"],
+            mae_gain_pct=mae_gain_pct,
+            rmse_gain_pct=rmse_gain_pct,
+            acc_gain_pts=acc_gain_pts,
+        )
+
         st.caption(
             f"**Chronological Split (No Future Leakage):** Trained on **{split_info['train_rows']:,}** earlier records "
             f"({split_info['train_start'].strftime('%d %b %Y')} – {split_info['train_end'].strftime('%d %b %Y')}) "
@@ -278,40 +318,39 @@ def main() -> None:
         m1, m2, m3, m4 = st.columns(4)
         with m1:
             render_kpi_card(
-                "MAE — Mean Absolute Error",
-                f"{metrics['mae']:.2f}",
-                "Average error in units per record",
-                accent_color=ROYAL_BLUE,
+                "Forecast Accuracy (100% − WAPE)",
+                f"{forecast_acc_pct:.2f}%",
+                f"Baseline accuracy: {baseline_acc_pct:.2f}% ({acc_gain_pts:+.2f} pts)",
+                accent_color=EMERALD if forecast_acc_pct >= 75.0 else AMBER,
             )
         with m2:
             render_kpi_card(
-                "MSE — Mean Squared Error",
-                f"{metrics['mse']:.2f}",
-                "Squared prediction error",
-                accent_color=SKY_BLUE,
+                "R² Score (Variance Explained)",
+                f"{metrics['r2']:.4f}",
+                f"Baseline R²: {baseline_metrics['r2']:.4f} ({metrics['r2'] - baseline_metrics['r2']:+.4f})",
+                accent_color=EMERALD if metrics["r2"] >= 0.6 else AMBER,
             )
         with m3:
             render_kpi_card(
-                "RMSE — Root Mean Squared Error",
-                f"{metrics['rmse']:.2f}",
-                "Typical error size in units",
-                accent_color=TEAL,
+                "MAE — Mean Absolute Error",
+                f"{metrics['mae']:.2f}",
+                f"Baseline MAE: {baseline_metrics['mae']:.2f} ({mae_gain_pct:+.1f}% error drop)",
+                accent_color=ROYAL_BLUE,
             )
         with m4:
             render_kpi_card(
-                "R² Score",
-                f"{metrics['r2']:.4f}",
-                f"Baseline mean-model R²: {baseline_metrics['r2']:.4f}",
-                accent_color=EMERALD if metrics["r2"] >= 0 else AMBER,
+                "RMSE — Root Mean Squared Error",
+                f"{metrics['rmse']:.2f}",
+                f"MSE: {metrics['mse']:.2f} · Baseline RMSE: {baseline_metrics['rmse']:.2f}",
+                accent_color=TEAL,
             )
 
         with st.expander("What Do These Metrics Mean?", expanded=False):
             st.markdown(
-                f"- **MAE ({metrics['mae']:.2f}):** On average, predictions are off by about **{metrics['mae']:.2f} units** per store-product-day record.\n"
-                f"- **MSE ({metrics['mse']:.2f}):** Averages the squared errors so larger misses stand out.\n"
-                f"- **RMSE ({metrics['rmse']:.2f}):** Square root of MSE, bringing the error back into `Units_Sold` units.\n"
-                f"- **R² Score ({metrics['r2']:.4f}):** Share of demand variation explained (1.0 is perfect). "
-                f"A simple historical-mean baseline scores **MAE = {baseline_metrics['mae']:.2f}**, **RMSE = {baseline_metrics['rmse']:.2f}**, **R² = {baseline_metrics['r2']:.4f}** on the same test dates."
+                f"- **Forecast Accuracy ({forecast_acc_pct:.2f}%):** Computed as `100% − WAPE` (total absolute unit error divided by total actual units sold). Baseline mean-model accuracy is **{baseline_acc_pct:.2f}%**.\n"
+                f"- **R² Score ({metrics['r2']:.4f}):** Share of demand variation explained (1.0 is perfect). Baseline mean-model R² is **{baseline_metrics['r2']:.4f}**.\n"
+                f"- **MAE ({metrics['mae']:.2f}):** On average, predictions are off by about **{metrics['mae']:.2f} units** per store-product-day record (baseline: **{baseline_metrics['mae']:.2f}**).\n"
+                f"- **MSE ({metrics['mse']:.2f}) & RMSE ({metrics['rmse']:.2f}):** Penalize larger prediction misses; RMSE expresses that typical error back in `Units_Sold` units (baseline RMSE: **{baseline_metrics['rmse']:.2f}**)."
             )
 
         eval_c1, eval_c2 = st.columns(2)

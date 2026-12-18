@@ -245,6 +245,85 @@ def inject_custom_css() -> None:
             box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
             margin-top: 0.5rem;
         }
+        .accuracy-hero {
+            background: linear-gradient(135deg, #ECFDF5 0%, #EFF6FF 100%);
+            border: 1px solid #A7F3D0;
+            border-left: 6px solid #10B981;
+            border-radius: 14px;
+            padding: 1.15rem 1.35rem;
+            margin: 0.4rem 0 1.05rem 0;
+            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.10);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1.25rem;
+            flex-wrap: wrap;
+        }
+        .accuracy-hero.moderate {
+            background: linear-gradient(135deg, #FFFBEB 0%, #EFF6FF 100%);
+            border-color: #FDE68A;
+            border-left-color: #F59E0B;
+            box-shadow: 0 4px 14px rgba(245, 158, 11, 0.10);
+        }
+        .accuracy-hero.low {
+            background: linear-gradient(135deg, #FEF2F2 0%, #FFF7ED 100%);
+            border-color: #FECACA;
+            border-left-color: #EF4444;
+            box-shadow: 0 4px 14px rgba(239, 68, 68, 0.08);
+        }
+        .accuracy-hero-eyebrow {
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #065F46;
+            margin-bottom: 0.2rem;
+        }
+        .accuracy-hero.moderate .accuracy-hero-eyebrow { color: #92400E; }
+        .accuracy-hero.low .accuracy-hero-eyebrow { color: #991B1B; }
+        .accuracy-hero-main {
+            display: flex;
+            align-items: baseline;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+        .accuracy-hero-score {
+            font-size: 2.25rem;
+            font-weight: 800;
+            color: #0F172A;
+            line-height: 1.1;
+            letter-spacing: -0.02em;
+        }
+        .accuracy-hero-sub {
+            font-size: 0.88rem;
+            color: #334155;
+            margin-top: 0.3rem;
+        }
+        .accuracy-pills {
+            display: flex;
+            gap: 0.55rem;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .accuracy-pill {
+            background: #FFFFFF;
+            border: 1px solid #CBD5E1;
+            border-radius: 10px;
+            padding: 0.48rem 0.8rem;
+            font-size: 0.82rem;
+            color: #0F172A;
+            font-weight: 600;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        }
+        .accuracy-pill span {
+            display: block;
+            font-size: 0.7rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748B;
+            margin-bottom: 0.1rem;
+        }
         .badge-sig {
             display: inline-block;
             padding: 0.2rem 0.65rem;
@@ -366,6 +445,56 @@ def render_insight_card(
             <div class="insight-label" style="color: {accent_color};">{safe_label}</div>
             <div class="insight-value">{safe_value}</div>
             <div class="insight-detail">{safe_detail}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_accuracy_highlight(
+    forecast_accuracy_pct: float,
+    r2_score_val: float,
+    mae_gain_pct: float,
+    rmse_gain_pct: float,
+    acc_gain_pts: float,
+) -> None:
+    """Render a prominent highlighted banner spotlighting model accuracy."""
+    if forecast_accuracy_pct >= 75.0 and r2_score_val >= 0.60:
+        tier_class = ""
+        badge_class = "badge-sig"
+        tier_label = "Strong Accuracy"
+    elif forecast_accuracy_pct >= 60.0 and r2_score_val >= 0.30:
+        tier_class = "moderate"
+        badge_class = "badge-nonsig"
+        tier_label = "Moderate Accuracy"
+    else:
+        tier_class = "low"
+        badge_class = "badge-nonsig"
+        tier_label = "Needs Tuning"
+
+    acc_sign = "+" if acc_gain_pts >= 0 else ""
+    mae_text = f"{mae_gain_pct:+.1f}% lower error" if mae_gain_pct >= 0 else f"{abs(mae_gain_pct):.1f}% higher error"
+    rmse_text = f"{rmse_gain_pct:+.1f}% lower error" if rmse_gain_pct >= 0 else f"{abs(rmse_gain_pct):.1f}% higher error"
+
+    st.markdown(
+        f"""
+        <div class="accuracy-hero {tier_class}">
+            <div>
+                <div class="accuracy-hero-eyebrow">Model Forecast Accuracy Spotlight</div>
+                <div class="accuracy-hero-main">
+                    <span class="accuracy-hero-score">{forecast_accuracy_pct:.2f}%</span>
+                    <span class="{badge_class}">{html.escape(tier_label)}</span>
+                </div>
+                <div class="accuracy-hero-sub">
+                    Volume-weighted forecast accuracy (100% − WAPE) on held-out future test dates
+                    ({acc_sign}{acc_gain_pts:.2f} pts vs. historical-mean baseline)
+                </div>
+            </div>
+            <div class="accuracy-pills">
+                <div class="accuracy-pill"><span>R² Explained Variance</span>{r2_score_val:.4f} ({r2_score_val * 100:.1f}%)</div>
+                <div class="accuracy-pill"><span>MAE vs. Baseline</span>{html.escape(mae_text)}</div>
+                <div class="accuracy-pill"><span>RMSE vs. Baseline</span>{html.escape(rmse_text)}</div>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,

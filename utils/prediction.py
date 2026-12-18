@@ -66,6 +66,17 @@ def _build_rf_pipeline(random_state: int = 42) -> Pipeline:
     return Pipeline(steps=[("preprocessor", preprocessor), ("regressor", model)])
 
 
+def compute_forecast_accuracy_pct(y_true: Any, y_pred: Any) -> float:
+    """Compute volume-weighted forecast accuracy percentage (100% - WAPE)."""
+    y_true_arr = np.asarray(y_true, dtype=float)
+    y_pred_arr = np.asarray(y_pred, dtype=float)
+    total_actual = float(np.sum(np.abs(y_true_arr)))
+    if total_actual <= 0:
+        return 0.0
+    wape = float(np.sum(np.abs(y_true_arr - y_pred_arr))) / total_actual
+    return float(max(0.0, 100.0 * (1.0 - wape)))
+
+
 def train_and_evaluate_model(
     df: pd.DataFrame,
     test_ratio: float = 0.20,
@@ -104,6 +115,7 @@ def train_and_evaluate_model(
     mse = float(mean_squared_error(y_test, y_pred_test))
     rmse = float(np.sqrt(mse))
     r2 = float(r2_score(y_test, y_pred_test)) if len(y_test) > 1 else 0.0
+    forecast_acc_pct = compute_forecast_accuracy_pct(y_test, y_pred_test)
 
     # Simple baseline: training-period historical mean per (Store_ID, Product_ID)
     train_means = (
@@ -122,6 +134,7 @@ def train_and_evaluate_model(
     baseline_mae = float(mean_absolute_error(y_test, baseline_preds))
     baseline_rmse = float(np.sqrt(mean_squared_error(y_test, baseline_preds)))
     baseline_r2 = float(r2_score(y_test, baseline_preds)) if len(y_test) > 1 else 0.0
+    baseline_acc_pct = compute_forecast_accuracy_pct(y_test, baseline_preds)
 
     test_results_df = test_df[
         ["Date", "Store_ID", "Product_ID", "Product_Name", "Category", TARGET_COLUMN]
@@ -154,11 +167,13 @@ def train_and_evaluate_model(
             "mse": mse,
             "rmse": rmse,
             "r2": r2,
+            "forecast_accuracy_pct": forecast_acc_pct,
         },
         "baseline_metrics": {
             "mae": baseline_mae,
             "rmse": baseline_rmse,
             "r2": baseline_r2,
+            "forecast_accuracy_pct": baseline_acc_pct,
         },
         "test_results_df": test_results_df,
     }
