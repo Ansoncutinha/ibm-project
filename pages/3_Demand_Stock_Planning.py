@@ -321,14 +321,14 @@ def main() -> None:
                 "Forecast Accuracy (100% − WAPE)",
                 f"{forecast_acc_pct:.2f}%",
                 f"Baseline accuracy: {baseline_acc_pct:.2f}% ({acc_gain_pts:+.2f} pts)",
-                accent_color=EMERALD if forecast_acc_pct >= 75.0 else AMBER,
+                accent_color=EMERALD if forecast_acc_pct >= 85.0 else (AMBER if forecast_acc_pct >= 65.0 else RED),
             )
         with m2:
             render_kpi_card(
                 "R² Score (Variance Explained)",
                 f"{metrics['r2']:.4f}",
                 f"Baseline R²: {baseline_metrics['r2']:.4f} ({metrics['r2'] - baseline_metrics['r2']:+.4f})",
-                accent_color=EMERALD if metrics["r2"] >= 0.6 else AMBER,
+                accent_color=EMERALD if metrics["r2"] >= 0.80 else (AMBER if metrics["r2"] >= 0.45 else RED),
             )
         with m3:
             render_kpi_card(

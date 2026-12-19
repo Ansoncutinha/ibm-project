@@ -459,11 +459,11 @@ def render_accuracy_highlight(
     acc_gain_pts: float,
 ) -> None:
     """Render a prominent highlighted banner spotlighting model accuracy."""
-    if forecast_accuracy_pct >= 75.0 and r2_score_val >= 0.60:
+    if forecast_accuracy_pct >= 85.0 and r2_score_val >= 0.80:
         tier_class = ""
         badge_class = "badge-sig"
         tier_label = "Strong Accuracy"
-    elif forecast_accuracy_pct >= 60.0 and r2_score_val >= 0.30:
+    elif forecast_accuracy_pct >= 65.0 and r2_score_val >= 0.45:
         tier_class = "moderate"
         badge_class = "badge-nonsig"
         tier_label = "Moderate Accuracy"
